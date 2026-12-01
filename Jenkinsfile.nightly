@@ -1,0 +1,111 @@
+// Nightly release build: archive main, sign it, export ad hoc + App Store .ipa files.
+// Runs as a plain Pipeline job (glassesFinder-nightly) that reads this file from SCM.
+// The PR gate lives in Jenkinsfile and stays untouched.
+pipeline {
+    agent any
+
+    triggers {
+        // Weekdays around 2 am. H picks a minute from a hash of the job name,
+        // so jobs sharing this schedule don't all start at the same minute.
+        cron('H 2 * * 1-5')
+    }
+
+    options {
+        timestamps()
+        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    environment {
+        // Jenkins build number always increases, so App Store Connect never sees a duplicate
+        APP_BUILD_NUMBER = "${env.BUILD_NUMBER}"
+        OUTPUT_DIR       = "${WORKSPACE}/output"
+        ARCHIVE_PATH     = "${WORKSPACE}/output/GlassesFinder.xcarchive"
+        ADHOC_DIR        = "${WORKSPACE}/output/adhoc"
+        APPSTORE_DIR     = "${WORKSPACE}/output/appstore"
+        DSYM_ZIP         = "${WORKSPACE}/output/GlassesFinder-dSYMs.zip"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Unlock keychain') {
+            steps {
+                // Filled in at step 6
+                echo 'Keychain unlock not configured yet'
+            }
+        }
+
+        stage('Archive') {
+            steps {
+                // Start clean so stale .ipa files from an earlier run are never archived
+                sh 'rm -rf "$OUTPUT_DIR" && mkdir -p "$OUTPUT_DIR"'
+                sh '''
+                    xcodebuild archive \
+                        -project GlassesFinder.xcodeproj \
+                        -scheme GlassesFinder \
+                        -configuration Release \
+                        -destination 'generic/platform=iOS' \
+                        -archivePath "$ARCHIVE_PATH" \
+                        CURRENT_PROJECT_VERSION="$APP_BUILD_NUMBER"
+                '''
+            }
+        }
+
+        stage('Export') {
+            steps {
+                sh '''
+                    xcodebuild -exportArchive \
+                        -archivePath "$ARCHIVE_PATH" \
+                        -exportOptionsPlist ExportOptions.plist \
+                        -exportPath "$ADHOC_DIR"
+
+                    xcodebuild -exportArchive \
+                        -archivePath "$ARCHIVE_PATH" \
+                        -exportOptionsPlist ExportOptions-AppStore.plist \
+                        -exportPath "$APPSTORE_DIR"
+                '''
+                // dSYMs are a directory inside the archive; zip them so they archive as one file
+                sh 'cd "$ARCHIVE_PATH/dSYMs" && zip -qr "$DSYM_ZIP" .'
+            }
+        }
+
+        stage('Verify') {
+            steps {
+                sh '''
+                    set -e
+                    VERIFY_DIR="$OUTPUT_DIR/verify"
+                    rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
+                    unzip -q "$ADHOC_DIR"/*.ipa -d "$VERIFY_DIR"
+                    APP=$(ls -d "$VERIFY_DIR"/Payload/*.app)
+
+                    echo "--- Signing authority ---"
+                    codesign -dvvv "$APP" 2>&1 | grep Authority=
+
+                    echo "--- Embedded provisioning profile ---"
+                    security cms -D -i "$APP/embedded.mobileprovision" > "$VERIFY_DIR/profile.plist"
+                    /usr/libexec/PlistBuddy -c 'Print :Name' "$VERIFY_DIR/profile.plist"
+
+                    echo "--- Build number ---"
+                    IPA_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+                    echo "CFBundleVersion=$IPA_BUILD, Jenkins BUILD_NUMBER=$APP_BUILD_NUMBER"
+                    if [ "$IPA_BUILD" != "$APP_BUILD_NUMBER" ]; then
+                        echo "Build number in .ipa does not match Jenkins build number"
+                        exit 1
+                    fi
+                '''
+            }
+        }
+    }
+
+    post {
+        success {
+            archiveArtifacts artifacts: 'output/adhoc/*.ipa, output/appstore/*.ipa, output/GlassesFinder-dSYMs.zip',
+                             fingerprint: true
+        }
+    }
+}
