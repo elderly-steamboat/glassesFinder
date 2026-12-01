@@ -1,0 +1,61 @@
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    environment {
+        DERIVED_DATA  = "${WORKSPACE}/build/DerivedData"
+        RESULT_BUNDLE = "${WORKSPACE}/build/TestResults.xcresult"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Tool versions') {
+            steps {
+                sh '''
+                    xcodebuild -version
+                    xcrun simctl list runtimes
+                '''
+            }
+        }
+
+        stage('Test') {
+            steps {
+                // xcodebuild refuses to write a result bundle that already exists
+                sh 'rm -rf "$RESULT_BUNDLE" "$RESULT_BUNDLE.zip"'
+                sh '''
+                    xcodebuild test \
+                        -project GlassesFinder.xcodeproj \
+                        -scheme GlassesFinder \
+                        -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+                        -derivedDataPath "$DERIVED_DATA" \
+                        -resultBundlePath "$RESULT_BUNDLE" \
+                        -parallel-testing-enabled YES \
+                        CODE_SIGNING_ALLOWED=NO
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            // .xcresult is a directory; zip it so it archives as one file
+            sh '''
+                if [ -d "$RESULT_BUNDLE" ]; then
+                    cd "$(dirname "$RESULT_BUNDLE")"
+                    zip -qr "$(basename "$RESULT_BUNDLE").zip" "$(basename "$RESULT_BUNDLE")"
+                fi
+            '''
+            archiveArtifacts artifacts: 'build/TestResults.xcresult.zip', allowEmptyArchive: true
+        }
+    }
+}
