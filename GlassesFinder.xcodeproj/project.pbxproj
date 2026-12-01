@@ -27,6 +27,7 @@
 		EDB06E5730BC9EFF00436155 /* GlassesFinder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GlassesFinder.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EDB06E6D30BC9F0100436155 /* GlassesFinderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GlassesFinderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EDB06E7730BC9F0100436155 /* GlassesFinderUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GlassesFinderUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		EDB06E9030BC9F0100436155 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -85,9 +86,18 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		EDB06E9130BC9F0100436155 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				EDB06E9030BC9F0100436155 /* Version.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		EDB06E4E30BC9EFF00436155 = {
 			isa = PBXGroup;
 			children = (
+				EDB06E9130BC9F0100436155 /* Config */,
 				EDB06E5930BC9EFF00436155 /* GlassesFinder */,
 				EDB06E7030BC9F0100436155 /* GlassesFinderTests */,
 				EDB06E7A30BC9F0100436155 /* GlassesFinderUITests */,
@@ -304,7 +314,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ibrahim.glassesfinder;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -345,7 +354,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ibrahim.glassesfinder;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -366,6 +374,7 @@
 		};
 		EDB06E8330BC9F0100436155 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = EDB06E9030BC9F0100436155 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -430,6 +439,7 @@
 		};
 		EDB06E8430BC9F0100436155 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = EDB06E9030BC9F0100436155 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -494,7 +504,6 @@
 				DEVELOPMENT_TEAM = 995B8W7P7B;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.4;
-				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ibrahim.glassesfinder.GlassesFinderTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -516,7 +525,6 @@
 				DEVELOPMENT_TEAM = 995B8W7P7B;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.4;
-				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ibrahim.glassesfinder.GlassesFinderTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -536,7 +544,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 995B8W7P7B;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ibrahim.glassesfinder.GlassesFinderUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -556,7 +563,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 995B8W7P7B;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ibrahim.glassesfinder.GlassesFinderUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;

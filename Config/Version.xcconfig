@@ -1,0 +1,8 @@
+// Single source of the app's marketing version (CFBundleShortVersionString).
+// Format: MAJOR.MINOR.PATCH. Change it once per release, in a PR, with
+// scripts/bump-version.sh patch|minor|major. CI never changes it: CI only sets
+// the build number (CFBundleVersion) from the Jenkins BUILD_NUMBER.
+// Set as the base configuration of the project's Debug and Release configs,
+// so every target inherits it. Do not set MARKETING_VERSION in target settings:
+// target settings override this file.
+MARKETING_VERSION = 1.0.0
