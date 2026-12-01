@@ -5,6 +5,10 @@ pipeline {
         timestamps()
         timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20'))
+        // A new push to a PR (for example, rebasing a stacked PR after its base
+        // merges) aborts that PR's running or queued build. Stale builds for
+        // replaced commits no longer pile up in the queue and block merges.
+        disableConcurrentBuilds(abortPrevious: true)
     }
 
     environment {
