@@ -14,6 +14,8 @@ class ViewController: UIViewController {
 		let titleLabel = UILabel()
 		titleLabel.text = "Find My Glasses"
 		titleLabel.font = .preferredFont(forTextStyle: .largeTitle)
+		titleLabel.adjustsFontForContentSizeCategory = true
+		titleLabel.accessibilityIdentifier = "mainTitleLabel"
 		titleLabel.translatesAutoresizingMaskIntoConstraints = false
 		view.addSubview(titleLabel)
 		NSLayoutConstraint.activate([
