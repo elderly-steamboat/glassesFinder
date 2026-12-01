@@ -36,6 +36,9 @@ pipeline {
             steps {
                 // xcodebuild refuses to write a result bundle that already exists
                 sh 'rm -rf "$RESULT_BUNDLE" "$RESULT_BUNDLE.zip"'
+                // Boot the simulator and wait until it is fully up; launching the
+                // test host on a half-booted simulator fails with RequestDenied
+                sh 'xcrun simctl bootstatus "iPhone 17 Pro" -b'
                 sh '''
                     xcodebuild test \
                         -project GlassesFinder.xcodeproj \
