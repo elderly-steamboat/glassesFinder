@@ -112,6 +112,18 @@ pipeline {
                         echo "Build number in .ipa does not match Jenkins build number"
                         exit 1
                     fi
+
+                    # Marketing version is read from Config/Version.xcconfig, never
+                    # changed by CI. Check the .ipa carries exactly that version.
+                    echo "--- Marketing version ---"
+                    IPA_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+                    REPO_VERSION=$(sed -n 's/^MARKETING_VERSION *= *//p' Config/Version.xcconfig | tr -d ' ')
+                    echo "CFBundleShortVersionString=$IPA_VERSION, Config/Version.xcconfig=$REPO_VERSION"
+                    if [ "$IPA_VERSION" != "$REPO_VERSION" ]; then
+                        echo "Marketing version in .ipa does not match Config/Version.xcconfig"
+                        exit 1
+                    fi
+                    echo "Nightly $IPA_VERSION ($IPA_BUILD)"
                 '''
             }
         }
