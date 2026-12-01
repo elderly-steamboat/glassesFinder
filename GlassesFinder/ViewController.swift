@@ -12,8 +12,10 @@ class ViewController: UIViewController {
 	override func viewDidLoad() {
 		super.viewDidLoad()
 		let titleLabel = UILabel()
-		titleLabel.text = "Glasses Finder"
+		titleLabel.text = "Find My Glasses"
 		titleLabel.font = .preferredFont(forTextStyle: .largeTitle)
+		titleLabel.adjustsFontForContentSizeCategory = true
+		titleLabel.accessibilityIdentifier = "mainTitleLabel"
 		titleLabel.translatesAutoresizingMaskIntoConstraints = false
 		view.addSubview(titleLabel)
 		NSLayoutConstraint.activate([
