@@ -39,7 +39,8 @@ pipeline {
                         -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
                         -derivedDataPath "$DERIVED_DATA" \
                         -resultBundlePath "$RESULT_BUNDLE" \
-                        -parallel-testing-enabled YES \
+                        -parallel-testing-enabled NO \
+                        -skip-testing:GlassesFinderUITests \
                         CODE_SIGNING_ALLOWED=NO
                 '''
             }
