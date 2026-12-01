@@ -21,3 +21,7 @@ DerivedData/
 # CocoaPods / Carthage
 Pods/
 Carthage/Build/
+
+# Archive/export output
+output/
+*.xcarchive
