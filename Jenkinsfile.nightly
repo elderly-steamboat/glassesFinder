@@ -37,19 +37,20 @@ pipeline {
             steps {
                 // codesign needs the login keychain unlocked. At 2 am, or after a
                 // reboot or screen lock, it is locked and Archive fails with
-                // errSecInternalComponent. show-keychain-info fails on a locked
-                // keychain when no one can answer a prompt, so use it as the check.
+                // errSecInternalComponent.
+                // Unlock every time instead of checking first: unlock-keychain does
+                // nothing to an unlocked keychain, and the security CLI has no
+                // prompt-free lock check. Jenkins runs as a LaunchAgent in the
+                // login session (brew services), where show-keychain-info on a
+                // locked keychain waits for a password dialog instead of failing,
+                // so a check would hang the build until the timeout.
                 // Single quotes: the shell expands $KEYCHAIN_PASS, so the password
                 // never appears in the Groovy string or the build log.
                 withCredentials([string(credentialsId: 'keychain-password', variable: 'KEYCHAIN_PASS')]) {
                     sh '''
                         KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
-                        if security show-keychain-info "$KEYCHAIN" >/dev/null 2>&1; then
-                            echo "Login keychain already unlocked"
-                        else
-                            echo "Login keychain locked, unlocking"
-                            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
-                        fi
+                        security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+                        echo "Login keychain unlocked"
                     '''
                 }
             }
