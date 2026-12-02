@@ -1,0 +1,173 @@
+# GlassesFinder iOS lanes. Jenkins calls one lane per pipeline stage, so the
+# Jenkins stage view still shows where a build failed; a laptop can run the
+# same lanes with the same results.
+#
+#   bundle exec fastlane test              PR gate: unit tests on a simulator
+#   bundle exec fastlane unlock            nightly: unlock the login keychain
+#   bundle exec fastlane build_release     nightly: archive once, export App Store + ad hoc
+#   bundle exec fastlane verify_release    nightly: signing, versions, encryption flag
+#   bundle exec fastlane upload_testflight nightly: upload the verified App Store .ipa
+#
+# Inputs come from the environment (Jenkins sets them):
+#   BUILD_NUMBER              build number (CFBundleVersion); 1 when unset
+#   SPM_CHECKOUTS             cached package checkouts (optional)
+#   SPM_PACKAGE_CACHE         shared SwiftPM repository cache (optional)
+#   KEYCHAIN_PASS             login keychain password (unlock)
+#   ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key (upload)
+
+default_platform(:ios)
+
+PROJECT     = "GlassesFinder.xcodeproj"
+SCHEME      = "GlassesFinder"
+SIMULATOR   = "iPhone 17 Pro"
+TEAM_ID     = "995B8W7P7B"
+BUNDLE_ID   = "com.ibrahim.glassesfinder"
+
+ROOT         = File.expand_path("..", __dir__)
+OUTPUT       = File.join(ROOT, "output")
+ARCHIVE_PATH = File.join(OUTPUT, "GlassesFinder.xcarchive")
+APPSTORE_IPA = File.join(OUTPUT, "appstore", "GlassesFinder.ipa")
+ADHOC_IPA    = File.join(OUTPUT, "adhoc", "GlassesFinder.ipa")
+
+def build_number
+  ENV.fetch("BUILD_NUMBER", "1")
+end
+
+# Marketing version lives in Config/Version.xcconfig; CI never changes it
+def marketing_version
+  File.read(File.join(ROOT, "Config/Version.xcconfig"))[/^MARKETING_VERSION\s*=\s*(\S+)/, 1]
+end
+
+# gym accepts only the older export method names; xcodebuild still accepts
+# them and treats them as the current ones. The ExportOptions plists stay the
+# source of truth for signing; only the method name is translated.
+GYM_METHOD = { "app-store-connect" => "app-store", "release-testing" => "ad-hoc" }
+
+def export_options(plist_name)
+  options = Plist.parse_xml(File.join(ROOT, plist_name))
+  method = GYM_METHOD.fetch(options["method"], options["method"])
+  [options.merge("method" => method), method]
+end
+
+# Package options shared by every xcodebuild call: pinned versions only, and
+# the caches when Jenkins provides them
+def package_options
+  options = { disable_package_automatic_updates: true }
+  options[:cloned_source_packages_path] = ENV["SPM_CHECKOUTS"] if ENV["SPM_CHECKOUTS"]
+  options[:package_cache_path] = ENV["SPM_PACKAGE_CACHE"] if ENV["SPM_PACKAGE_CACHE"]
+  options
+end
+
+platform :ios do
+  desc "PR gate: unit tests on the simulator, no signing, UI tests skipped"
+  lane :test do
+    # Launching the test host on a half-booted simulator fails with RequestDenied
+    sh("xcrun", "simctl", "bootstatus", SIMULATOR, "-b")
+    run_tests(
+      project: PROJECT,
+      scheme: SCHEME,
+      device: SIMULATOR,
+      skip_testing: ["GlassesFinderUITests"],
+      disable_concurrent_testing: true,
+      derived_data_path: File.join(ROOT, "build/DerivedData"),
+      output_directory: File.join(ROOT, "build/test-output"),
+      output_types: "junit,html",
+      result_bundle: true,
+      xcargs: "CODE_SIGNING_ALLOWED=NO",
+      **package_options
+    )
+  end
+
+  desc "Unlock the login keychain so codesign works with nobody logged in"
+  lane :unlock do
+    # Always unlock: there is no prompt-free 'is it locked?' check, and
+    # unlocking an unlocked keychain does nothing
+    unlock_keychain(
+      path: File.expand_path("~/Library/Keychains/login.keychain-db"),
+      password: ENV.fetch("KEYCHAIN_PASS"),
+      add_to_search_list: false
+    )
+  end
+
+  desc "Archive once, then export the App Store and ad hoc .ipa files from that archive"
+  lane :build_release do
+    FileUtils.rm_rf(OUTPUT)
+    derived_data = File.join(ROOT, "build/DerivedData")
+    # Release builds always start from empty DerivedData; only packages are cached
+    FileUtils.rm_rf(derived_data)
+
+    # Archive + App Store export. ExportOptions-AppStore.plist sets
+    # testFlightInternalTestingOnly, so nightlies never reach external testers
+    # or the App Store.
+    appstore_options, appstore_method = export_options("ExportOptions-AppStore.plist")
+    build_app(
+      project: PROJECT,
+      scheme: SCHEME,
+      configuration: "Release",
+      clean: false,
+      archive_path: ARCHIVE_PATH,
+      derived_data_path: derived_data,
+      export_method: appstore_method,
+      export_options: appstore_options,
+      output_directory: File.join(OUTPUT, "appstore"),
+      output_name: "GlassesFinder",
+      include_symbols: true,
+      xcargs: "CURRENT_PROJECT_VERSION=#{build_number}",
+      **package_options
+    )
+
+    # Ad hoc export from the same archive: same binary, different signing
+    adhoc_options, adhoc_method = export_options("ExportOptions.plist")
+    build_app(
+      project: PROJECT,
+      scheme: SCHEME,
+      skip_build_archive: true,
+      archive_path: ARCHIVE_PATH,
+      export_method: adhoc_method,
+      export_options: adhoc_options,
+      output_directory: File.join(OUTPUT, "adhoc"),
+      output_name: "GlassesFinder"
+    )
+    # gym writes GlassesFinder.app.dSYM.zip next to each .ipa (include_symbols);
+    # Jenkins keeps the one in output/appstore
+  end
+
+  desc "Check signing, versions and the export compliance flag before anything is kept or uploaded"
+  lane :verify_release do
+    verify_build(
+      ipa_path: ADHOC_IPA,
+      provisioning_type: "distribution",  # ad hoc and App Store both use a distribution profile
+      team_identifier: TEAM_ID,
+      bundle_identifier: BUNDLE_ID
+    )
+
+    [APPSTORE_IPA, ADHOC_IPA].each do |ipa|
+      build   = get_ipa_info_plist_value(ipa: ipa, key: "CFBundleVersion")
+      version = get_ipa_info_plist_value(ipa: ipa, key: "CFBundleShortVersionString")
+      # Without this key every build waits at "Missing Compliance"
+      encryption = get_ipa_info_plist_value(ipa: ipa, key: "ITSAppUsesNonExemptEncryption")
+      UI.message("#{File.basename(File.dirname(ipa))}: #{version} (#{build}), ITSAppUsesNonExemptEncryption=#{encryption.inspect}")
+      UI.user_error!("CFBundleVersion #{build} is not the build number #{build_number}") unless build.to_s == build_number
+      UI.user_error!("Version #{version} is not #{marketing_version} from Config/Version.xcconfig") unless version == marketing_version
+      UI.user_error!("ITSAppUsesNonExemptEncryption must be false") unless [false, "false", "NO"].include?(encryption)
+    end
+    UI.success("Nightly #{marketing_version} (#{build_number})")
+  end
+
+  desc "Upload the verified App Store .ipa to TestFlight (internal testers)"
+  lane :upload_testflight do
+    api_key = app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_filepath: ENV.fetch("ASC_KEY_PATH")
+    )
+    upload_to_testflight(
+      api_key: api_key,
+      ipa: APPSTORE_IPA,
+      distribute_external: false,
+      # Processing takes 5-30 min; automatic distribution in the internal
+      # group delivers it, so the pipeline doesn't wait
+      skip_waiting_for_build_processing: true
+    )
+  end
+end
