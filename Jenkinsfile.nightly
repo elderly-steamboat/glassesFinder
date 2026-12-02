@@ -1,4 +1,5 @@
-// Nightly release build: archive main, sign it, export ad hoc + App Store .ipa files.
+// Nightly release build: archive main, sign it, export ad hoc + App Store .ipa files,
+// then upload the same archive to TestFlight (internal testing only).
 // Runs as a plain Pipeline job (glassesFinder-nightly) that reads this file from SCM.
 // The PR gate lives in Jenkinsfile and stays untouched.
 pipeline {
@@ -21,6 +22,9 @@ pipeline {
         // to start from empty package checkouts, e.g. after an Xcode update.
         booleanParam(name: 'CLEAN_CACHE', defaultValue: false,
                      description: 'Delete this job\'s cached package checkouts before building')
+        // On for the 2 am run. Untick it for a manual run that should not reach testers.
+        booleanParam(name: 'UPLOAD_TO_TESTFLIGHT', defaultValue: true,
+                     description: 'Upload the build to App Store Connect for internal TestFlight testing')
     }
 
     environment {
@@ -175,15 +179,51 @@ pipeline {
                         exit 1
                     fi
                     echo "Nightly $IPA_VERSION ($IPA_BUILD)"
+
+                    # Without this key App Store Connect holds every build at
+                    # "Missing Compliance" until someone answers by hand.
+                    echo "--- Export compliance ---"
+                    ENCRYPTION=$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$APP/Info.plist" 2>/dev/null || echo missing)
+                    echo "ITSAppUsesNonExemptEncryption=$ENCRYPTION"
+                    if [ "$ENCRYPTION" != "false" ]; then
+                        echo "ITSAppUsesNonExemptEncryption must be false in Info.plist"
+                        exit 1
+                    fi
                 '''
+                // Keep the verified files now, so they are saved even if the upload fails
+                archiveArtifacts artifacts: 'output/adhoc/*.ipa, output/appstore/*.ipa, output/GlassesFinder-dSYMs.zip',
+                                 fingerprint: true
             }
         }
-    }
 
-    post {
-        success {
-            archiveArtifacts artifacts: 'output/adhoc/*.ipa, output/appstore/*.ipa, output/GlassesFinder-dSYMs.zip',
-                             fingerprint: true
+        stage('Upload to TestFlight') {
+            when {
+                expression { params.UPLOAD_TO_TESTFLIGHT }
+            }
+            steps {
+                // Uploads the archive that Verify just checked: same binary, App Store
+                // signing. ExportOptions-TestFlight.plist sets destination=upload and
+                // testFlightInternalTestingOnly, so a nightly can reach internal testers
+                // but can never be sent to external testers or the App Store.
+                // App Store Connect API key (team key) from Jenkins
+                // credentials; see interview-prep lab/app-store-connect-api-key.html.
+                withCredentials([
+                    file(credentialsId: 'asc-api-key', variable: 'ASC_KEY_PATH'),
+                    string(credentialsId: 'asc-key-id', variable: 'ASC_KEY_ID'),
+                    string(credentialsId: 'asc-issuer-id', variable: 'ASC_ISSUER_ID')
+                ]) {
+                    sh '''
+                        xcodebuild -exportArchive \
+                            -archivePath "$ARCHIVE_PATH" \
+                            -exportOptionsPlist ExportOptions-TestFlight.plist \
+                            -exportPath "$OUTPUT_DIR/testflight" \
+                            -authenticationKeyPath "$ASC_KEY_PATH" \
+                            -authenticationKeyID "$ASC_KEY_ID" \
+                            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+                        echo "Uploaded $APP_BUILD_NUMBER to App Store Connect; TestFlight shows it after processing (about 5-30 min)"
+                    '''
+                }
+            }
         }
     }
 }
