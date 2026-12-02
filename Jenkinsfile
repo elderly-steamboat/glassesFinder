@@ -1,3 +1,4 @@
+// PR gate: unit tests on every pull request, run through fastlane (lane: test).
 pipeline {
     agent any
 
@@ -12,8 +13,17 @@ pipeline {
     }
 
     environment {
-        DERIVED_DATA  = "${WORKSPACE}/build/DerivedData"
-        RESULT_BUNDLE = "${WORKSPACE}/build/TestResults.xcresult"
+        // Homebrew Ruby and Bundler; Jenkins' launchd PATH doesn't include them
+        PATH = "/opt/homebrew/opt/ruby/bin:/opt/homebrew/bin:${env.PATH}"
+        // fastlane needs a UTF-8 locale; CI=true makes it non-interactive
+        LC_ALL = 'en_US.UTF-8'
+        LANG   = 'en_US.UTF-8'
+        CI     = 'true'
+        FASTLANE_SKIP_UPDATE_CHECK = '1'
+        FASTLANE_HIDE_CHANGELOG    = '1'
+        FASTLANE_OPT_OUT_USAGE     = 'YES'
+        // Gems (fastlane and its dependencies) installed once, shared by all jobs
+        BUNDLE_PATH = "${JENKINS_HOME}/caches/bundle"
         // SwiftPM's repository cache, shared by every PR build and the nightly.
         // A new PR's workspace starts empty; without this it clones Alamofire and
         // Kingfisher from GitHub (75-97 s measured). With it, checkouts are copied
@@ -29,50 +39,38 @@ pipeline {
             }
         }
 
-        stage('Tool versions') {
+        stage('Install fastlane') {
             steps {
+                // Gemfile.lock pins the fastlane version. SDKROOT: native gem
+                // extensions don't find the macOS headers without it (Xcode 27).
                 sh '''
+                    export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+                    mkdir -p "$SPM_PACKAGE_CACHE"
+                    bundle install --quiet
                     xcodebuild -version
-                    xcrun simctl list runtimes
+                    bundle exec fastlane --version | grep '^fastlane [0-9]'
                 '''
             }
         }
 
         stage('Test') {
             steps {
-                // xcodebuild refuses to write a result bundle that already exists
-                sh 'rm -rf "$RESULT_BUNDLE" "$RESULT_BUNDLE.zip"'
-                // Boot the simulator and wait until it is fully up; launching the
-                // test host on a half-booted simulator fails with RequestDenied
-                sh 'xcrun simctl bootstatus "iPhone 17 Pro" -b'
-                sh 'mkdir -p "$SPM_PACKAGE_CACHE"'
-                sh '''
-                    xcodebuild test \
-                        -project GlassesFinder.xcodeproj \
-                        -scheme GlassesFinder \
-                        -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-                        -derivedDataPath "$DERIVED_DATA" \
-                        -packageCachePath "$SPM_PACKAGE_CACHE" \
-                        -onlyUsePackageVersionsFromResolvedFile \
-                        -resultBundlePath "$RESULT_BUNDLE" \
-                        -parallel-testing-enabled NO \
-                        -skip-testing:GlassesFinderUITests \
-                        CODE_SIGNING_ALLOWED=NO
-                '''
+                sh 'bundle exec fastlane test'
             }
         }
     }
 
     post {
         always {
+            junit testResults: 'build/test-output/report.junit', allowEmptyResults: true
             // .xcresult is a directory; zip it so it archives as one file
             sh '''
-                if [ -d "$RESULT_BUNDLE" ]; then
-                    cd "$(dirname "$RESULT_BUNDLE")"
-                    zip -qr "$(basename "$RESULT_BUNDLE").zip" "$(basename "$RESULT_BUNDLE")"
+                if [ -d build/test-output/GlassesFinder.xcresult ]; then
+                    cd build/test-output && zip -qr GlassesFinder.xcresult.zip GlassesFinder.xcresult
                 fi
             '''
-            archiveArtifacts artifacts: 'build/TestResults.xcresult.zip', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'build/test-output/report.html, build/test-output/GlassesFinder.xcresult.zip',
+                             allowEmptyArchive: true
         }
     }
 }

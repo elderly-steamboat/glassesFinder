@@ -1,7 +1,8 @@
-// Nightly release build: archive main, sign it, export ad hoc + App Store .ipa files,
-// then upload the same archive to TestFlight (internal testing only).
+// Nightly release build: archive main, sign it, export ad hoc + App Store .ipa
+// files, verify them, then upload the App Store .ipa to TestFlight (internal
+// testing only). Every step is a fastlane lane (fastlane/Fastfile); Jenkins
+// keeps one stage per lane, the schedule, the credentials and the artifacts.
 // Runs as a plain Pipeline job (glassesFinder-nightly) that reads this file from SCM.
-// The PR gate lives in Jenkinsfile and stays untouched.
 pipeline {
     agent any
 
@@ -28,29 +29,21 @@ pipeline {
     }
 
     environment {
-        // Package caches live outside the workspace so they survive between builds.
-        // Measured on this Mac: cold clone of Alamofire + Kingfisher 75-97 s,
-        // cached 2-3 s; whole nightly 104-129 s cold, 29-30 s cached.
-        // Checkouts are per job: the nightly never runs two builds at once,
-        // so only one build writes to them at a time.
+        PATH = "/opt/homebrew/opt/ruby/bin:/opt/homebrew/bin:${env.PATH}"
+        LC_ALL = 'en_US.UTF-8'
+        LANG   = 'en_US.UTF-8'
+        CI     = 'true'
+        FASTLANE_SKIP_UPDATE_CHECK = '1'
+        FASTLANE_HIDE_CHANGELOG    = '1'
+        FASTLANE_OPT_OUT_USAGE     = 'YES'
+        BUNDLE_PATH = "${JENKINS_HOME}/caches/bundle"
+        // BUILD_NUMBER is read by the lanes: Jenkins build number = CFBundleVersion,
+        // always increasing, so App Store Connect never sees a duplicate.
+        // Package caches (measured: cold clone 75-97 s, cached 2-3 s). Checkouts
+        // are per job: the nightly never runs two builds at once.
         CACHE_ROOT        = "${JENKINS_HOME}/caches/${JOB_NAME}"
         SPM_CHECKOUTS     = "${JENKINS_HOME}/caches/${JOB_NAME}/SourcePackages"
-        // SwiftPM's repository cache, shared with the PR gate. SwiftPM locks it,
-        // so parallel builds can use it; a missing checkout is restored from it
-        // without the network.
         SPM_PACKAGE_CACHE = "${JENKINS_HOME}/caches/spm-repositories"
-        // DerivedData is NOT cached for the release build: it is rebuilt from
-        // empty every run so the shipped binary never comes from stale
-        // intermediates. Caching it saved only about 10 s more (29 s -> 18 s).
-        DERIVED_DATA      = "${WORKSPACE}/build/DerivedData"
-
-        // Jenkins build number always increases, so App Store Connect never sees a duplicate
-        APP_BUILD_NUMBER = "${env.BUILD_NUMBER}"
-        OUTPUT_DIR       = "${WORKSPACE}/output"
-        ARCHIVE_PATH     = "${WORKSPACE}/output/GlassesFinder.xcarchive"
-        ADHOC_DIR        = "${WORKSPACE}/output/adhoc"
-        APPSTORE_DIR     = "${WORKSPACE}/output/appstore"
-        DSYM_ZIP         = "${WORKSPACE}/output/GlassesFinder-dSYMs.zip"
     }
 
     stages {
@@ -60,138 +53,43 @@ pipeline {
             }
         }
 
-        stage('Unlock keychain') {
-            steps {
-                // codesign needs the login keychain unlocked. At 2 am, or after a
-                // reboot or screen lock, it is locked and Archive fails with
-                // errSecInternalComponent.
-                // Unlock every time instead of checking first: unlock-keychain does
-                // nothing to an unlocked keychain, and the security CLI has no
-                // prompt-free lock check. Jenkins runs as a LaunchAgent in the
-                // login session (brew services), where show-keychain-info on a
-                // locked keychain waits for a password dialog instead of failing,
-                // so a check would hang the build until the timeout.
-                // Single quotes: the shell expands $KEYCHAIN_PASS, so the password
-                // never appears in the Groovy string or the build log.
-                withCredentials([string(credentialsId: 'keychain-password', variable: 'KEYCHAIN_PASS')]) {
-                    sh '''
-                        KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
-                        security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
-                        echo "Login keychain unlocked"
-                    '''
-                }
-            }
-        }
-
-        stage('Resolve packages') {
+        stage('Install fastlane') {
             steps {
                 sh '''
                     if [ "$CLEAN_CACHE" = "true" ]; then
                         echo "CLEAN_CACHE ticked: deleting $CACHE_ROOT"
                         rm -rf "$CACHE_ROOT"
                     fi
-                    # Fresh DerivedData for every release build
-                    rm -rf "$DERIVED_DATA"
                     mkdir -p "$SPM_PACKAGE_CACHE"
-                    # Package.resolved is committed; only use the versions pinned there,
-                    # so the nightly never picks up a newer package on its own.
-                    xcodebuild -resolvePackageDependencies \
-                        -project GlassesFinder.xcodeproj \
-                        -scheme GlassesFinder \
-                        -derivedDataPath "$DERIVED_DATA" \
-                        -clonedSourcePackagesDirPath "$SPM_CHECKOUTS" \
-                        -packageCachePath "$SPM_PACKAGE_CACHE" \
-                        -onlyUsePackageVersionsFromResolvedFile
+                    export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+                    bundle install --quiet
+                    bundle exec fastlane --version | grep '^fastlane [0-9]'
                 '''
             }
         }
 
-        stage('Archive') {
+        stage('Unlock keychain') {
             steps {
-                // Start clean so stale .ipa files from an earlier run are never archived
-                sh 'rm -rf "$OUTPUT_DIR" && mkdir -p "$OUTPUT_DIR"'
-                sh '''
-                    xcodebuild archive \
-                        -project GlassesFinder.xcodeproj \
-                        -scheme GlassesFinder \
-                        -configuration Release \
-                        -destination 'generic/platform=iOS' \
-                        -archivePath "$ARCHIVE_PATH" \
-                        -derivedDataPath "$DERIVED_DATA" \
-                        -clonedSourcePackagesDirPath "$SPM_CHECKOUTS" \
-                        -packageCachePath "$SPM_PACKAGE_CACHE" \
-                        -onlyUsePackageVersionsFromResolvedFile \
-                        CURRENT_PROJECT_VERSION="$APP_BUILD_NUMBER"
-                '''
+                // Single quotes: the shell passes $KEYCHAIN_PASS to fastlane, so the
+                // password never appears in the Groovy string or the build log.
+                withCredentials([string(credentialsId: 'keychain-password', variable: 'KEYCHAIN_PASS')]) {
+                    sh 'bundle exec fastlane unlock'
+                }
             }
         }
 
-        stage('Export') {
+        stage('Archive and export') {
             steps {
-                sh '''
-                    xcodebuild -exportArchive \
-                        -archivePath "$ARCHIVE_PATH" \
-                        -exportOptionsPlist ExportOptions.plist \
-                        -exportPath "$ADHOC_DIR"
-
-                    xcodebuild -exportArchive \
-                        -archivePath "$ARCHIVE_PATH" \
-                        -exportOptionsPlist ExportOptions-AppStore.plist \
-                        -exportPath "$APPSTORE_DIR"
-                '''
-                // dSYMs are a directory inside the archive; zip them so they archive as one file
-                sh 'cd "$ARCHIVE_PATH/dSYMs" && zip -qr "$DSYM_ZIP" .'
+                // Fresh DerivedData, cached packages, build number from Jenkins
+                sh 'bundle exec fastlane build_release'
             }
         }
 
         stage('Verify') {
             steps {
-                sh '''
-                    set -e
-                    VERIFY_DIR="$OUTPUT_DIR/verify"
-                    rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
-                    unzip -q "$ADHOC_DIR"/*.ipa -d "$VERIFY_DIR"
-                    APP=$(ls -d "$VERIFY_DIR"/Payload/*.app)
-
-                    echo "--- Signing authority ---"
-                    codesign -dvvv "$APP" 2>&1 | grep Authority=
-
-                    echo "--- Embedded provisioning profile ---"
-                    security cms -D -i "$APP/embedded.mobileprovision" > "$VERIFY_DIR/profile.plist"
-                    /usr/libexec/PlistBuddy -c 'Print :Name' "$VERIFY_DIR/profile.plist"
-
-                    echo "--- Build number ---"
-                    IPA_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
-                    echo "CFBundleVersion=$IPA_BUILD, Jenkins BUILD_NUMBER=$APP_BUILD_NUMBER"
-                    if [ "$IPA_BUILD" != "$APP_BUILD_NUMBER" ]; then
-                        echo "Build number in .ipa does not match Jenkins build number"
-                        exit 1
-                    fi
-
-                    # Marketing version is read from Config/Version.xcconfig, never
-                    # changed by CI. Check the .ipa carries exactly that version.
-                    echo "--- Marketing version ---"
-                    IPA_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
-                    REPO_VERSION=$(sed -n 's/^MARKETING_VERSION *= *//p' Config/Version.xcconfig | tr -d ' ')
-                    echo "CFBundleShortVersionString=$IPA_VERSION, Config/Version.xcconfig=$REPO_VERSION"
-                    if [ "$IPA_VERSION" != "$REPO_VERSION" ]; then
-                        echo "Marketing version in .ipa does not match Config/Version.xcconfig"
-                        exit 1
-                    fi
-                    echo "Nightly $IPA_VERSION ($IPA_BUILD)"
-
-                    # Without this key App Store Connect holds every build at
-                    # "Missing Compliance" until someone answers by hand.
-                    echo "--- Export compliance ---"
-                    ENCRYPTION=$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$APP/Info.plist" 2>/dev/null || echo missing)
-                    echo "ITSAppUsesNonExemptEncryption=$ENCRYPTION"
-                    if [ "$ENCRYPTION" != "false" ]; then
-                        echo "ITSAppUsesNonExemptEncryption must be false in Info.plist"
-                        exit 1
-                    fi
-                '''
+                sh 'bundle exec fastlane verify_release'
                 // Keep the verified files now, so they are saved even if the upload fails
-                archiveArtifacts artifacts: 'output/adhoc/*.ipa, output/appstore/*.ipa, output/GlassesFinder-dSYMs.zip',
+                archiveArtifacts artifacts: 'output/adhoc/GlassesFinder.ipa, output/appstore/GlassesFinder.ipa, output/appstore/GlassesFinder.app.dSYM.zip',
                                  fingerprint: true
             }
         }
@@ -201,27 +99,13 @@ pipeline {
                 expression { params.UPLOAD_TO_TESTFLIGHT }
             }
             steps {
-                // Uploads the archive that Verify just checked: same binary, App Store
-                // signing. ExportOptions-TestFlight.plist sets destination=upload and
-                // testFlightInternalTestingOnly, so a nightly can reach internal testers
-                // but can never be sent to external testers or the App Store.
-                // App Store Connect API key (team key) from Jenkins
-                // credentials; see interview-prep lab/app-store-connect-api-key.html.
+                // App Store Connect API key (team key) from Jenkins credentials
                 withCredentials([
                     file(credentialsId: 'asc-api-key', variable: 'ASC_KEY_PATH'),
                     string(credentialsId: 'asc-key-id', variable: 'ASC_KEY_ID'),
                     string(credentialsId: 'asc-issuer-id', variable: 'ASC_ISSUER_ID')
                 ]) {
-                    sh '''
-                        xcodebuild -exportArchive \
-                            -archivePath "$ARCHIVE_PATH" \
-                            -exportOptionsPlist ExportOptions-TestFlight.plist \
-                            -exportPath "$OUTPUT_DIR/testflight" \
-                            -authenticationKeyPath "$ASC_KEY_PATH" \
-                            -authenticationKeyID "$ASC_KEY_ID" \
-                            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-                        echo "Uploaded $APP_BUILD_NUMBER to App Store Connect; TestFlight shows it after processing (about 5-30 min)"
-                    '''
+                    sh 'bundle exec fastlane upload_testflight'
                 }
             }
         }
