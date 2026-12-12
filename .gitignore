@@ -25,3 +25,11 @@ Carthage/Build/
 # Archive/export output
 output/
 *.xcarchive
+
+# fastlane / Bundler
+.bundle/
+vendor/bundle/
+fastlane/report.xml
+fastlane/test_output/
+fastlane/Preview.html
+fastlane/screenshots/
