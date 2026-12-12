@@ -43,6 +43,18 @@ pipeline {
             }
         }
 
+        // Lab: shows which multibranch variables Jenkins sets for a PR, a branch
+        // and a tag build. Unset variables print null.
+        stage('Branch info') {
+            steps {
+                echo """BRANCH_NAME=${env.BRANCH_NAME}
+CHANGE_ID=${env.CHANGE_ID}
+CHANGE_TARGET=${env.CHANGE_TARGET}
+CHANGE_BRANCH=${env.CHANGE_BRANCH}
+TAG_NAME=${env.TAG_NAME}"""
+            }
+        }
+
         stage('Install fastlane') {
             steps {
                 // Gemfile.lock pins the fastlane version. SDKROOT: native gem
@@ -60,6 +72,50 @@ pipeline {
         stage('Test') {
             steps {
                 sh 'bundle exec fastlane test'
+            }
+        }
+
+        // PR builds into main only: list the files this PR changes.
+        // Not branch 'main': a PR build's BRANCH_NAME is PR-<n>, so that never
+        // matches here. changeRequest checks CHANGE_TARGET (the PR's base).
+        stage('Changed files') {
+            when {
+                changeRequest target: 'main'
+            }
+            steps {
+                sh 'git diff --name-only "origin/$CHANGE_TARGET...HEAD"'
+            }
+        }
+
+        // main builds only (after a merge). A real pipeline would sign or
+        // publish here; the nightly already does that, so the lab only echoes.
+        stage('Main only') {
+            when {
+                branch 'main'
+            }
+            steps {
+                echo "main build ${env.BUILD_NUMBER}: the nightly will pick up ${env.GIT_COMMIT}"
+            }
+        }
+
+        // Tag builds only, for tags like v1.2.3: release notes since the
+        // previous tag, kept as an artifact.
+        stage('Release notes') {
+            when {
+                tag pattern: 'v\\d+\\.\\d+\\.\\d+', comparator: 'REGEXP'
+            }
+            steps {
+                sh '''
+                    PREVIOUS=$(git describe --tags --abbrev=0 "$TAG_NAME^" 2>/dev/null || true)
+                    RANGE=${PREVIOUS:+$PREVIOUS..}$TAG_NAME
+                    {
+                        echo "GlassesFinder $TAG_NAME"
+                        echo
+                        git log --no-merges --format='- %s' "$RANGE"
+                    } > release-notes.txt
+                    cat release-notes.txt
+                '''
+                archiveArtifacts artifacts: 'release-notes.txt'
             }
         }
     }
