@@ -43,6 +43,18 @@ pipeline {
             }
         }
 
+        // Lab: shows which multibranch variables Jenkins sets for a PR, a branch
+        // and a tag build. Unset variables print null.
+        stage('Branch info') {
+            steps {
+                echo """BRANCH_NAME=${env.BRANCH_NAME}
+CHANGE_ID=${env.CHANGE_ID}
+CHANGE_TARGET=${env.CHANGE_TARGET}
+CHANGE_BRANCH=${env.CHANGE_BRANCH}
+TAG_NAME=${env.TAG_NAME}"""
+            }
+        }
+
         stage('Install fastlane') {
             steps {
                 // Gemfile.lock pins the fastlane version. SDKROOT: native gem
