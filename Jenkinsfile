@@ -74,6 +74,18 @@ TAG_NAME=${env.TAG_NAME}"""
                 sh 'bundle exec fastlane test'
             }
         }
+
+        // PR builds only: list the files this PR changes against its target.
+        // Lab step 1 (the trap): branch 'main' looks right but never matches a
+        // PR build, because a PR build's BRANCH_NAME is PR-<n>.
+        stage('Changed files') {
+            when {
+                branch 'main'
+            }
+            steps {
+                sh 'git diff --name-only "origin/$CHANGE_TARGET...HEAD"'
+            }
+        }
     }
 
     post {
