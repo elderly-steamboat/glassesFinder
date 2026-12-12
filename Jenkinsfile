@@ -1,6 +1,8 @@
 // PR gate: unit tests on every pull request, run through fastlane (lane: test).
 pipeline {
-    agent any
+    // Any agent labelled ios (ios-agent today), not a node name, so a second
+    // Mac with the same label can take PR builds too.
+    agent { label 'ios' }
 
     options {
         timestamps()
@@ -22,14 +24,16 @@ pipeline {
         FASTLANE_SKIP_UPDATE_CHECK = '1'
         FASTLANE_HIDE_CHANGELOG    = '1'
         FASTLANE_OPT_OUT_USAGE     = 'YES'
+        // Caches live on the agent, under its user's home, not in JENKINS_HOME
+        // (the controller's folder, which exists on no other build machine).
         // Gems (fastlane and its dependencies) installed once, shared by all jobs
-        BUNDLE_PATH = "${JENKINS_HOME}/caches/bundle"
+        BUNDLE_PATH = "${env.HOME}/ci-cache/bundle"
         // SwiftPM's repository cache, shared by every PR build and the nightly.
         // A new PR's workspace starts empty; without this it clones Alamofire and
         // Kingfisher from GitHub (75-97 s measured). With it, checkouts are copied
         // from the local cache (about 3 s). SwiftPM locks the cache, so PR builds
         // running in parallel can share it.
-        SPM_PACKAGE_CACHE = "${JENKINS_HOME}/caches/spm-repositories"
+        SPM_PACKAGE_CACHE = "${env.HOME}/ci-cache/spm-repositories"
     }
 
     stages {

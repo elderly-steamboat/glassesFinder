@@ -4,7 +4,9 @@
 // keeps one stage per lane, the schedule, the credentials and the artifacts.
 // Runs as a plain Pipeline job (glassesFinder-nightly) that reads this file from SCM.
 pipeline {
-    agent any
+    // Any agent labelled ios (ios-agent today). Ask for a kind of machine, not a
+    // node name, so a second Mac with the same label can take the build.
+    agent { label 'ios' }
 
     triggers {
         // Weekdays around 2 am. H picks a minute from a hash of the job name,
@@ -36,14 +38,17 @@ pipeline {
         FASTLANE_SKIP_UPDATE_CHECK = '1'
         FASTLANE_HIDE_CHANGELOG    = '1'
         FASTLANE_OPT_OUT_USAGE     = 'YES'
-        BUNDLE_PATH = "${JENKINS_HOME}/caches/bundle"
+        // Caches live on the agent, under its user's home. JENKINS_HOME is the
+        // controller's folder: it only exists here because agent and controller
+        // share this Mac, and would be missing on any other build machine.
+        BUNDLE_PATH = "${env.HOME}/ci-cache/bundle"
         // BUILD_NUMBER is read by the lanes: Jenkins build number = CFBundleVersion,
         // always increasing, so App Store Connect never sees a duplicate.
         // Package caches (measured: cold clone 75-97 s, cached 2-3 s). Checkouts
         // are per job: the nightly never runs two builds at once.
-        CACHE_ROOT        = "${JENKINS_HOME}/caches/${JOB_NAME}"
-        SPM_CHECKOUTS     = "${JENKINS_HOME}/caches/${JOB_NAME}/SourcePackages"
-        SPM_PACKAGE_CACHE = "${JENKINS_HOME}/caches/spm-repositories"
+        CACHE_ROOT        = "${env.HOME}/ci-cache/${JOB_NAME}"
+        SPM_CHECKOUTS     = "${env.HOME}/ci-cache/${JOB_NAME}/SourcePackages"
+        SPM_PACKAGE_CACHE = "${env.HOME}/ci-cache/spm-repositories"
     }
 
     stages {
