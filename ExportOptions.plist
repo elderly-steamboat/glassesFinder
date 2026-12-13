@@ -9,7 +9,7 @@
 	<key>provisioningProfiles</key>
 	<dict>
 		<key>com.ibrahim.glassesfinder</key>
-		<string>Ad hoc Release</string>
+		<string>match AdHoc com.ibrahim.glassesfinder</string>
 	</dict>
 	<key>signingCertificate</key>
 	<string>Apple Distribution</string>
