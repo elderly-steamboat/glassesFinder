@@ -81,11 +81,13 @@ pipeline {
                     // pasted into the script, so a name with quotes can't break it
                     sh '''
                         export GIT_SSH_COMMAND="ssh -i $MATCH_DEPLOY_KEY -o IdentitiesOnly=yes"
-                        if [ "$ACTION" = "ADD_DEVICE" ]; then
-                            bundle exec fastlane add_device name:"$DEVICE_NAME" udid:"$DEVICE_UDID"
-                        else
-                            bundle exec fastlane refresh_profiles
-                        fi
+                        # Match each action by name: on the very first run the job has no
+                        # parameters yet and ACTION is empty, which must do nothing
+                        case "$ACTION" in
+                            ADD_DEVICE)       bundle exec fastlane add_device name:"$DEVICE_NAME" udid:"$DEVICE_UDID" ;;
+                            REFRESH_PROFILES) bundle exec fastlane refresh_profiles ;;
+                            *) echo "No ACTION chosen. Use Build with Parameters."; exit 1 ;;
+                        esac
                     '''
                 }
             }
