@@ -63,6 +63,22 @@ Check signing, versions and the export compliance flag before anything is kept o
 
 Upload the verified App Store .ipa to TestFlight (internal testers)
 
+### ios add_device
+
+```sh
+[bundle exec] fastlane ios add_device
+```
+
+Admin: register a test device and regenerate the ad hoc profile (pushed to the certs repo)
+
+### ios refresh_profiles
+
+```sh
+[bundle exec] fastlane ios refresh_profiles
+```
+
+Admin: regenerate App Store and ad hoc profiles, e.g. after enabling a capability on the App ID
+
 ----
 
 This README.md is auto-generated and will be re-generated every time [_fastlane_](https://fastlane.tools) is run.

@@ -9,13 +9,19 @@
 #   bundle exec fastlane upload_testflight nightly: upload the verified App Store .ipa
 #   bundle exec fastlane cleanup_signing   nightly, always: delete the temporary keychain
 #
+# Admin lanes (Jenkinsfile.signing-admin only; they write to Apple and the certs repo):
+#   bundle exec fastlane add_device name:"QA iPhone 15" udid:00008110-...
+#                                          register a test device, regenerate the ad hoc profile
+#   bundle exec fastlane refresh_profiles  regenerate App Store + ad hoc profiles (after a capability change)
+#
 # Inputs come from the environment (Jenkins sets them):
 #   BUILD_NUMBER              build number (CFBundleVersion); 1 when unset
 #   SPM_CHECKOUTS             cached package checkouts (optional)
 #   SPM_PACKAGE_CACHE         shared SwiftPM repository cache (optional)
 #   MATCH_PASSWORD            match passphrase: decrypts the certs repo (signing)
-#   GIT_SSH_COMMAND           ssh with the certs repo's read-only deploy key (signing)
-#   ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key (upload)
+#   GIT_SSH_COMMAND           ssh with the certs repo's deploy key: read-only for signing,
+#                             write for the admin lanes
+#   ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key (upload, admin lanes)
 
 default_platform(:ios)
 
@@ -60,6 +66,21 @@ def package_options
   options
 end
 
+def asc_api_key
+  app_store_connect_api_key(
+    key_id: ENV.fetch("ASC_KEY_ID"),
+    issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+    key_filepath: ENV.fetch("ASC_KEY_PATH")
+  )
+end
+
+# match in write mode: talks to Apple with the API key, regenerates what is
+# needed, encrypts it and commits + pushes it to the certs repo. CI's readonly
+# match picks the new files up on its next build.
+def match_write(type, **options)
+  match(type: type, readonly: false, api_key: asc_api_key, **options)
+end
+
 platform :ios do
   desc "PR gate: unit tests on the simulator, no signing, UI tests skipped"
   lane :test do
@@ -100,6 +121,32 @@ platform :ios do
     sh("security", "default-keychain", "-s", File.expand_path("~/Library/Keychains/login.keychain-db"))
     keychain = File.expand_path("~/Library/Keychains/fastlane_tmp_keychain-db")
     delete_keychain(name: "fastlane_tmp_keychain") if File.exist?(keychain)
+  end
+
+  desc "Admin: register a test device and regenerate the ad hoc profile (pushed to the certs repo)"
+  lane :add_device do |options|
+    name = options[:name].to_s.strip
+    udid = options[:udid].to_s.strip
+    UI.user_error!("name: is required") if name.empty?
+    # iPhone/iPad UDIDs: 40 hex characters (older devices) or 8-16 with a dash (A12 and later)
+    unless udid.match?(/\A(\h{40}|\h{8}-\h{16})\z/)
+      UI.user_error!("udid: '#{udid}' is not an iOS device UDID")
+    end
+
+    setup_ci(force: true)  # match installs the certificate; keep it out of the login keychain
+    register_devices(devices: { name => udid }, api_key: asc_api_key)
+    # Only ad hoc profiles list devices; App Store / TestFlight profiles don't
+    match_write("adhoc", force_for_new_devices: true)
+    UI.success("#{name} registered. The next nightly's ad hoc .ipa installs on it; older builds won't")
+  end
+
+  desc "Admin: regenerate App Store and ad hoc profiles, e.g. after enabling a capability on the App ID"
+  lane :refresh_profiles do
+    setup_ci(force: true)
+    # force: new profiles even though the old ones haven't expired, so they
+    # include the App ID's current capabilities
+    match_write("appstore", force: true)
+    match_write("adhoc", force: true)
   end
 
   desc "Archive once, then export the App Store and ad hoc .ipa files from that archive"
@@ -169,13 +216,8 @@ platform :ios do
 
   desc "Upload the verified App Store .ipa to TestFlight (internal testers)"
   lane :upload_testflight do
-    api_key = app_store_connect_api_key(
-      key_id: ENV.fetch("ASC_KEY_ID"),
-      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-      key_filepath: ENV.fetch("ASC_KEY_PATH")
-    )
     upload_to_testflight(
-      api_key: api_key,
+      api_key: asc_api_key,
       ipa: APPSTORE_IPA,
       distribute_external: false,
       # Processing takes 5-30 min; automatic distribution in the internal
