@@ -1,0 +1,103 @@
+// Signing admin: the only pipeline that writes to Apple's developer portal and
+// to the match certs repo. Run by hand (Build with Parameters), never on a
+// trigger. CI pipelines stay readonly and pick up what this job pushes on their
+// next build.
+//
+//   ADD_DEVICE        register a test device, regenerate the ad hoc profile
+//   REFRESH_PROFILES  regenerate App Store + ad hoc profiles, e.g. after a
+//                     capability was enabled on the App ID in the portal
+//
+// Runs as a plain Pipeline job (glassesFinder-signing-admin) that reads this
+// file from SCM. Only admins should have Build permission on that job.
+pipeline {
+    agent { label 'ios' }
+
+    options {
+        timestamps()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '50'))
+        // Two admins pushing to the certs repo at once would conflict
+        disableConcurrentBuilds()
+    }
+
+    parameters {
+        choice(name: 'ACTION', choices: ['ADD_DEVICE', 'REFRESH_PROFILES'],
+               description: 'ADD_DEVICE: register a device and regenerate the ad hoc profile. REFRESH_PROFILES: regenerate all profiles after a capability change')
+        string(name: 'DEVICE_NAME', defaultValue: '', trim: true,
+               description: 'ADD_DEVICE only, e.g. "QA iPhone 15 (Priya)"')
+        string(name: 'DEVICE_UDID', defaultValue: '', trim: true,
+               description: 'ADD_DEVICE only: Finder > the device > click the serial number until the UDID shows')
+    }
+
+    environment {
+        PATH = "/opt/homebrew/opt/ruby/bin:/opt/homebrew/bin:${env.PATH}"
+        LC_ALL = 'en_US.UTF-8'
+        LANG   = 'en_US.UTF-8'
+        CI     = 'true'
+        FASTLANE_SKIP_UPDATE_CHECK = '1'
+        FASTLANE_HIDE_CHANGELOG    = '1'
+        FASTLANE_OPT_OUT_USAGE     = 'YES'
+        BUNDLE_PATH = "${env.HOME}/ci-cache/bundle"
+        // match commits to the certs repo; name the commits after this job,
+        // so the repo history shows which build changed what
+        GIT_AUTHOR_NAME     = 'Jenkins signing admin'
+        GIT_AUTHOR_EMAIL    = 'jenkins@localhost'
+        GIT_COMMITTER_NAME  = 'Jenkins signing admin'
+        GIT_COMMITTER_EMAIL = 'jenkins@localhost'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Install fastlane') {
+            steps {
+                sh '''
+                    export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+                    bundle install --quiet
+                '''
+            }
+        }
+
+        stage('Update signing') {
+            steps {
+                script {
+                    currentBuild.description = params.ACTION == 'ADD_DEVICE' ?
+                        "add ${params.DEVICE_NAME}" : 'refresh profiles'
+                }
+                // Write deploy key: its own credential, used by no other job.
+                // The CI pipelines keep the read-only match-deploy-key.
+                withCredentials([
+                    string(credentialsId: 'match-password', variable: 'MATCH_PASSWORD'),
+                    sshUserPrivateKey(credentialsId: 'match-deploy-key-write', keyFileVariable: 'MATCH_DEPLOY_KEY'),
+                    file(credentialsId: 'asc-api-key', variable: 'ASC_KEY_PATH'),
+                    string(credentialsId: 'asc-key-id', variable: 'ASC_KEY_ID'),
+                    string(credentialsId: 'asc-issuer-id', variable: 'ASC_ISSUER_ID')
+                ]) {
+                    // Parameters reach the shell as environment variables, never
+                    // pasted into the script, so a name with quotes can't break it
+                    sh '''
+                        export GIT_SSH_COMMAND="ssh -i $MATCH_DEPLOY_KEY -o IdentitiesOnly=yes"
+                        if [ "$ACTION" = "ADD_DEVICE" ]; then
+                            bundle exec fastlane add_device name:"$DEVICE_NAME" udid:"$DEVICE_UDID"
+                        else
+                            bundle exec fastlane refresh_profiles
+                        fi
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'bundle exec fastlane cleanup_signing || true'
+        }
+        success {
+            echo 'Pushed to the certs repo. The next nightly installs the new profiles; ad hoc builds made before this one will not install on a new device.'
+        }
+    }
+}
