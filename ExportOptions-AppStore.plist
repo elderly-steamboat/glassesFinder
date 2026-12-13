@@ -11,7 +11,7 @@
 	<key>provisioningProfiles</key>
 	<dict>
 		<key>com.ibrahim.glassesfinder</key>
-		<string>App Store and Testflight</string>
+		<string>match AppStore com.ibrahim.glassesfinder</string>
 	</dict>
 	<key>signingCertificate</key>
 	<string>Apple Distribution</string>
