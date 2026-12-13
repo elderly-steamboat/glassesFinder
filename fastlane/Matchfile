@@ -1,8 +1,10 @@
 # fastlane match: one encrypted store for the distribution certificate and
 # profiles. CI runs match in readonly mode (clone, decrypt with MATCH_PASSWORD,
 # install); only an admin Mac writes to the repo.
+# Where the encrypted certificates and profiles live (private repo, ssh)
 git_url("git@github.com:elderly-steamboat/glassesfinder-certs.git")
-storage_mode("git")
-type("appstore")
+storage_mode("git")            # also possible: google_cloud, s3
+type("appstore")               # default type; lanes pass type: explicitly
+# Bundle IDs to fetch profiles for; add app extensions here
 app_identifier(["com.ibrahim.glassesfinder"])
 team_id("995B8W7P7B")
