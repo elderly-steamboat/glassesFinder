@@ -1,4 +1,5 @@
-// Nightly release build: archive main, sign it, export ad hoc + App Store .ipa
+// Nightly release build: archive main, sign it (certificate and profiles from
+// fastlane match), export ad hoc + App Store .ipa
 // files, verify them, then upload the App Store .ipa to TestFlight (internal
 // testing only). Every step is a fastlane lane (fastlane/Fastfile); Jenkins
 // keeps one stage per lane, the schedule, the credentials and the artifacts.
@@ -73,12 +74,20 @@ pipeline {
             }
         }
 
-        stage('Unlock keychain') {
+        stage('Signing (match)') {
             steps {
-                // Single quotes: the shell passes $KEYCHAIN_PASS to fastlane, so the
-                // password never appears in the Groovy string or the build log.
-                withCredentials([string(credentialsId: 'keychain-password', variable: 'KEYCHAIN_PASS')]) {
-                    sh 'bundle exec fastlane unlock'
+                // match readonly: clone the certs repo with its read-only deploy key,
+                // decrypt with MATCH_PASSWORD, install into a temporary keychain.
+                // Single quotes: the shell expands the secrets, so they never
+                // appear in the Groovy string or the build log.
+                withCredentials([
+                    string(credentialsId: 'match-password', variable: 'MATCH_PASSWORD'),
+                    sshUserPrivateKey(credentialsId: 'match-deploy-key', keyFileVariable: 'MATCH_DEPLOY_KEY')
+                ]) {
+                    sh '''
+                        export GIT_SSH_COMMAND="ssh -i $MATCH_DEPLOY_KEY -o IdentitiesOnly=yes"
+                        bundle exec fastlane signing
+                    '''
                 }
             }
         }
@@ -113,6 +122,14 @@ pipeline {
                     sh 'bundle exec fastlane upload_testflight'
                 }
             }
+        }
+    }
+
+    post {
+        always {
+            // Delete the temporary keychain and make the login keychain the
+            // default again, whether the build passed or failed
+            sh 'bundle exec fastlane cleanup_signing || true'
         }
     }
 }

@@ -3,16 +3,18 @@
 # same lanes with the same results.
 #
 #   bundle exec fastlane test              PR gate: unit tests on a simulator
-#   bundle exec fastlane unlock            nightly: unlock the login keychain
+#   bundle exec fastlane signing           nightly: temporary keychain + certificate and profiles from match
 #   bundle exec fastlane build_release     nightly: archive once, export App Store + ad hoc
 #   bundle exec fastlane verify_release    nightly: signing, versions, encryption flag
 #   bundle exec fastlane upload_testflight nightly: upload the verified App Store .ipa
+#   bundle exec fastlane cleanup_signing   nightly, always: delete the temporary keychain
 #
 # Inputs come from the environment (Jenkins sets them):
 #   BUILD_NUMBER              build number (CFBundleVersion); 1 when unset
 #   SPM_CHECKOUTS             cached package checkouts (optional)
 #   SPM_PACKAGE_CACHE         shared SwiftPM repository cache (optional)
-#   KEYCHAIN_PASS             login keychain password (unlock)
+#   MATCH_PASSWORD            match passphrase: decrypts the certs repo (signing)
+#   GIT_SSH_COMMAND           ssh with the certs repo's read-only deploy key (signing)
 #   ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key (upload)
 
 default_platform(:ios)
@@ -78,15 +80,26 @@ platform :ios do
     )
   end
 
-  desc "Unlock the login keychain so codesign works with nobody logged in"
-  lane :unlock do
-    # Always unlock: there is no prompt-free 'is it locked?' check, and
-    # unlocking an unlocked keychain does nothing
-    unlock_keychain(
-      path: File.expand_path("~/Library/Keychains/login.keychain-db"),
-      password: ENV.fetch("KEYCHAIN_PASS"),
-      add_to_search_list: false
-    )
+  desc "Signing from match: temporary keychain, then the distribution certificate and both profiles"
+  lane :signing do
+    # setup_ci makes an empty, unlocked keychain just for this build
+    # (fastlane_tmp_keychain) and points match at it. No login keychain, no
+    # keychain password, no GUI session: works the same on any CI Mac.
+    setup_ci(force: true)
+
+    # readonly: CI only downloads and installs. Creating or renewing
+    # certificates and profiles is done on an admin Mac, never here.
+    match(type: "appstore", readonly: true)
+    match(type: "adhoc", readonly: true)
+  end
+
+  desc "Delete the temporary keychain from signing and make the login keychain the default again"
+  lane :cleanup_signing do
+    # setup_ci changes the default keychain; on a Mac someone also uses,
+    # put it back. Safe to run when signing never ran.
+    sh("security", "default-keychain", "-s", File.expand_path("~/Library/Keychains/login.keychain-db"))
+    keychain = File.expand_path("~/Library/Keychains/fastlane_tmp_keychain-db")
+    delete_keychain(name: "fastlane_tmp_keychain") if File.exist?(keychain)
   end
 
   desc "Archive once, then export the App Store and ad hoc .ipa files from that archive"

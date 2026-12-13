@@ -23,13 +23,21 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 PR gate: unit tests on the simulator, no signing, UI tests skipped
 
-### ios unlock
+### ios signing
 
 ```sh
-[bundle exec] fastlane ios unlock
+[bundle exec] fastlane ios signing
 ```
 
-Unlock the login keychain so codesign works with nobody logged in
+Signing from match: temporary keychain, then the distribution certificate and both profiles
+
+### ios cleanup_signing
+
+```sh
+[bundle exec] fastlane ios cleanup_signing
+```
+
+Delete the temporary keychain from signing and make the login keychain the default again
 
 ### ios build_release
 
