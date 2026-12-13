@@ -1,2 +1,3 @@
+# Defaults every action reads: which app and which Apple developer team.
 app_identifier("com.ibrahim.glassesfinder")
 team_id("995B8W7P7B")

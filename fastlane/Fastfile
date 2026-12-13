@@ -23,7 +23,28 @@
 #                             write for the admin lanes
 #   ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key (upload, admin lanes)
 
+# ---------------------------------------------------------------------------
+# How to read this file (fastlane basics)
+# - A Fastfile is Ruby. fastlane loads it, then runs the lane you name:
+#   `bundle exec fastlane build_release` runs `lane :build_release do ... end`.
+#   `bundle exec` uses the fastlane version pinned in Gemfile.lock, so every
+#   Mac runs the same version.
+# - A *lane* is a named list of steps. A step is an *action*: a built-in Ruby
+#   function such as build_app (gym), match, upload_to_testflight (pilot).
+#   Actions take keyword options: build_app(scheme: "X", configuration: "Release").
+# - Plain Ruby works anywhere: constants, helper methods (def ... end), if, ENV.
+# - Options not written here come from fastlane/Appfile (team, bundle ID) and
+#   fastlane/Matchfile (certs repo), or from FASTLANE_* / MATCH_* environment
+#   variables.
+# - Values a lane shares with later actions go into the "lane context"
+#   (for example the path of the last .ipa); that is how gym tells pilot what to upload.
+# ---------------------------------------------------------------------------
+
+# Lanes below are written inside `platform :ios do`, so their full name is
+# "ios test". default_platform lets you type just `fastlane test`.
 default_platform(:ios)
+
+# Constants (Ruby: names in capitals). One place for names the lanes repeat.
 
 PROJECT     = "GlassesFinder.xcodeproj"
 SCHEME      = "GlassesFinder"
@@ -31,17 +52,22 @@ SIMULATOR   = "iPhone 17 Pro"
 TEAM_ID     = "995B8W7P7B"
 BUNDLE_ID   = "com.ibrahim.glassesfinder"
 
+# fastlane runs with the fastlane/ folder as the working directory; __dir__ is
+# that folder, so ROOT is the repo root. All paths are built from it.
 ROOT         = File.expand_path("..", __dir__)
 OUTPUT       = File.join(ROOT, "output")
 ARCHIVE_PATH = File.join(OUTPUT, "GlassesFinder.xcarchive")
 APPSTORE_IPA = File.join(OUTPUT, "appstore", "GlassesFinder.ipa")
 ADHOC_IPA    = File.join(OUTPUT, "adhoc", "GlassesFinder.ipa")
 
+# ENV.fetch(name, default): read an environment variable, with a default.
+# Jenkins sets BUILD_NUMBER for every build; on a laptop it is missing, so 1.
 def build_number
   ENV.fetch("BUILD_NUMBER", "1")
 end
 
-# Marketing version lives in Config/Version.xcconfig; CI never changes it
+# Marketing version lives in Config/Version.xcconfig; CI never changes it.
+# The regex reads the value after "MARKETING_VERSION =" (e.g. 1.0.0).
 def marketing_version
   File.read(File.join(ROOT, "Config/Version.xcconfig"))[/^MARKETING_VERSION\s*=\s*(\S+)/, 1]
 end
@@ -51,6 +77,8 @@ end
 # source of truth for signing; only the method name is translated.
 GYM_METHOD = { "app-store-connect" => "app-store", "release-testing" => "ad-hoc" }
 
+# Reads an ExportOptions plist into a Ruby hash and returns
+# [options for gym, method name for gym]. Plist comes with fastlane.
 def export_options(plist_name)
   options = Plist.parse_xml(File.join(ROOT, plist_name))
   method = GYM_METHOD.fetch(options["method"], options["method"])
@@ -59,6 +87,8 @@ end
 
 # Package options shared by every xcodebuild call: pinned versions only, and
 # the caches when Jenkins provides them
+# Returns a hash; `**package_options` below spreads it into an action's
+# options, like passing each key: value by hand.
 def package_options
   options = { disable_package_automatic_updates: true }
   options[:cloned_source_packages_path] = ENV["SPM_CHECKOUTS"] if ENV["SPM_CHECKOUTS"]
@@ -66,6 +96,9 @@ def package_options
   options
 end
 
+# App Store Connect API key (team key, no Apple ID, no 2FA). The three values
+# come from Jenkins credentials asc-key-id, asc-issuer-id, asc-api-key.
+# ENV.fetch without a default fails loudly if one is missing.
 def asc_api_key
   app_store_connect_api_key(
     key_id: ENV.fetch("ASC_KEY_ID"),
@@ -82,10 +115,14 @@ def match_write(type, **options)
 end
 
 platform :ios do
+  # desc: the text `fastlane lanes` and fastlane/README.md show for the lane.
   desc "PR gate: unit tests on the simulator, no signing, UI tests skipped"
   lane :test do
     # Launching the test host on a half-booted simulator fails with RequestDenied
     sh("xcrun", "simctl", "bootstatus", SIMULATOR, "-b")
+    # run_tests (also called scan): xcodebuild test + readable output + reports.
+    # output_types junit = file Jenkins' junit step reads; html = for people.
+    # CODE_SIGNING_ALLOWED=NO: a PR build never needs signing secrets.
     run_tests(
       project: PROJECT,
       scheme: SCHEME,
@@ -110,6 +147,10 @@ platform :ios do
 
     # readonly: CI only downloads and installs. Creating or renewing
     # certificates and profiles is done on an admin Mac, never here.
+    # match reads git_url and app_identifier from fastlane/Matchfile, the
+    # passphrase from MATCH_PASSWORD, and clones over ssh with GIT_SSH_COMMAND.
+    # It decrypts the .cer/.p12 and profiles and installs them into the
+    # temporary keychain and ~/Library/.../Provisioning Profiles.
     match(type: "appstore", readonly: true)
     match(type: "adhoc", readonly: true)
   end
@@ -160,6 +201,10 @@ platform :ios do
     # testFlightInternalTestingOnly, so nightlies never reach external testers
     # or the App Store.
     appstore_options, appstore_method = export_options("ExportOptions-AppStore.plist")
+    # build_app (gym) = xcodebuild archive + xcodebuild -exportArchive.
+    # clean: false because DerivedData was just deleted anyway.
+    # include_symbols: dSYMs go next to the .ipa (crash symbolication).
+    # xcargs: extra xcodebuild settings; here the build number from Jenkins.
     build_app(
       project: PROJECT,
       scheme: SCHEME,
@@ -178,6 +223,7 @@ platform :ios do
 
     # Ad hoc export from the same archive: same binary, different signing
     adhoc_options, adhoc_method = export_options("ExportOptions.plist")
+    # skip_build_archive: don't compile again, only export the archive above
     build_app(
       project: PROJECT,
       scheme: SCHEME,
@@ -194,6 +240,8 @@ platform :ios do
 
   desc "Check signing, versions and the export compliance flag before anything is kept or uploaded"
   lane :verify_release do
+    # verify_build: unzips the .ipa and checks who signed it, with which
+    # profile type, team and bundle ID. Fails the lane if anything differs.
     verify_build(
       ipa_path: ADHOC_IPA,
       provisioning_type: "distribution",  # ad hoc and App Store both use a distribution profile
@@ -207,6 +255,7 @@ platform :ios do
       # Without this key every build waits at "Missing Compliance"
       encryption = get_ipa_info_plist_value(ipa: ipa, key: "ITSAppUsesNonExemptEncryption")
       UI.message("#{File.basename(File.dirname(ipa))}: #{version} (#{build}), ITSAppUsesNonExemptEncryption=#{encryption.inspect}")
+      # UI.user_error! stops the lane with a red message (Jenkins stage fails)
       UI.user_error!("CFBundleVersion #{build} is not the build number #{build_number}") unless build.to_s == build_number
       UI.user_error!("Version #{version} is not #{marketing_version} from Config/Version.xcconfig") unless version == marketing_version
       UI.user_error!("ITSAppUsesNonExemptEncryption must be false") unless [false, "false", "NO"].include?(encryption)
@@ -216,6 +265,8 @@ platform :ios do
 
   desc "Upload the verified App Store .ipa to TestFlight (internal testers)"
   lane :upload_testflight do
+    # upload_to_testflight (pilot): uploads the .ipa to App Store Connect.
+    # distribute_external: false = internal testers only.
     upload_to_testflight(
       api_key: asc_api_key,
       ipa: APPSTORE_IPA,
